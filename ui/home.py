@@ -1555,6 +1555,15 @@ def render_generar_pedido(github, pagina="Pedido"):
                             carrito_file=carrito_path,
                         )
                         st.success("Informe de costo de stock generado correctamente.")
+                        st.markdown("#### Stock físico y tránsito")
+                        st.caption("Solo mercadería registrada en el archivo de stock. No incluye el pedido sugerido. Bultos sin decimales en pantalla; los cálculos conservan las fracciones.")
+                        resumen_existencias = result_stock['resumen_existencias'].copy()
+                        resumen_existencias['Bultos'] = resumen_existencias['Bultos'].map(formato_bultos)
+                        resumen_existencias['Kilos'] = resumen_existencias['Kilos'].map(lambda n: f"{n:,.2f}".replace(',', 'X').replace('.', ',').replace('X', '.'))
+                        st.dataframe(resumen_existencias, hide_index=True, use_container_width=True)
+                        if not result_stock['pendientes_medidas'].empty:
+                            st.warning("Bultos o kilos incompletos: se muestran subtotales conocidos. Completá los pesos o equivalencias indicados en el Maestro.")
+                            st.dataframe(result_stock['pendientes_medidas'], hide_index=True, use_container_width=True)
                         valor_total_stock = result_stock.get("valor_stock_total", 0)
                         guardado, resultado_guardado = guardar_valorizacion_stock(
                             github, valor_total_stock, stock_file.getvalue(), stock_file.name,

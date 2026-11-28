@@ -311,7 +311,7 @@ def validar_data(file_path):
     return False, "El archivo data no parece ser una exportación Power BI compatible."
 
 
-def read_stock(stock_file, config, alias_map, productos_map, exclusiones):
+def read_stock(stock_file, config, alias_map, productos_map, exclusiones, separar=False):
     stock = pd.read_csv(stock_file, sep=";", encoding="utf-8-sig")
     for col in ["Stock", "Tránsito"]:
         stock[col] = to_num_ar(stock[col]) if col in stock.columns else 0
@@ -343,7 +343,14 @@ def read_stock(stock_file, config, alias_map, productos_map, exclusiones):
             "Regla Conversión": regla, "Alias Encontrado": info.get("Alias Encontrado", False),
             "Tiene existencias": r["Stock"] != 0 or r["Tránsito"] != 0
         })
-    return pd.DataFrame(rows, columns=["Origen", "Grupo", "SubRubro", "Producto Base", "Nombre original", "Cantidad Eq", "Regla Conversión", "Alias Encontrado", "Tiene existencias"])
+        if separar:
+            for origen, destino in [('Stock', 'Stock físico (eq)'), ('Tránsito', 'Tránsito (eq)')]:
+                valor, _ = convert_quantity(raw, base, r[origen], info.get('Tipo Presentación', ''), info.get('Pack Detectado', np.nan), productos_map)
+                rows[-1][destino] = valor
+    columnas = ["Origen", "Grupo", "SubRubro", "Producto Base", "Nombre original", "Cantidad Eq", "Regla Conversión", "Alias Encontrado", "Tiene existencias"]
+    if separar:
+        columnas += ['Stock físico (eq)', 'Tránsito (eq)']
+    return pd.DataFrame(rows, columns=columnas)
 
 
 def read_sabores(sabores_file, alias_map, productos_map, exclusiones):
@@ -465,6 +472,13 @@ def format_workbook(path):
 
     from core.presentacion import formatear_monedas_excel
     formatear_monedas_excel(wb)
+    for ws in wb:
+        for cell in ws[1]:
+            titulo = str(cell.value or '')
+            formato = '#,##0' if titulo.startswith('Bultos') else ('#,##0.00' if titulo.startswith('Kilos') else None)
+            if formato:
+                for row in ws.iter_rows(min_row=2, min_col=cell.column, max_col=cell.column):
+                    row[0].number_format = formato
     wb.save(path)
 
 
@@ -498,12 +512,13 @@ def procesar_costo_stock(stock_file, maestro_file, output_file, carrito_file=DEF
             "Alias Encontrado": True,
         }
 
-    stock_rows = read_stock(stock_file, config, alias_map, productos_map, exclusiones)
+    stock_rows = read_stock(stock_file, config, alias_map, productos_map, exclusiones, separar=True)
 
-    if stock_rows['Cantidad Eq'].isna().any():
+    if stock_rows[['Cantidad Eq', 'Stock físico (eq)', 'Tránsito (eq)']].isna().any().any():
         raise ValueError('Hay presentaciones sin equivalencia confirmada. Completalas desde Stock y cámara antes de calcular.')
     stock_grouped = stock_rows.groupby(["Grupo", "SubRubro", "Producto Base"], as_index=False).agg({
         "Cantidad Eq": "sum",
+        "Stock físico (eq)": "sum", "Tránsito (eq)": "sum",
         "Nombre original": lambda x: " + ".join(sorted(set(x.astype(str))))
     }).rename(columns={
         "Cantidad Eq": "Stock",
@@ -511,6 +526,55 @@ def procesar_costo_stock(stock_file, maestro_file, output_file, carrito_file=DEF
     })
 
     final = stock_grouped.merge(productos_validos, on="Producto Base", how="left")
+
+    # El peso es el del bulto del Maestro; no se usa el pedido ni se inventan pesos.
+    originales = pd.read_excel(maestro_file, sheet_name='Productos')
+    col_base = find_column(originales, ['Producto Base', 'Producto'])
+    col_min = find_column(originales, ['Compra Mínima', 'Compra Minima'])
+    minimas = dict(zip(originales[col_base].map(normalize), pd.to_numeric(originales[col_min], errors='coerce')))
+    factor_bulto = final['Producto Base'].map(minimas)
+    factor_bulto = factor_bulto.where(factor_bulto.gt(0) & np.isfinite(factor_bulto))
+    peso = pd.to_numeric(final['Peso Compra (kg)'], errors='coerce')
+    peso = peso.where(peso.gt(0) & np.isfinite(peso))
+    origen_peso = pd.Series('Maestro', index=final.index)
+    fecha_peso = pd.Series('', index=final.index)
+    for i in final.index[peso.isna()]:
+        codigo = normalizar_codigo_compra(final.at[i, 'Código Compra'])
+        ref = referencias_carrito.get(codigo, {})
+        valor = pd.to_numeric(ref.get('peso'), errors='coerce')
+        if pd.notna(valor) and np.isfinite(valor) and valor > 0 and not ref.get('revisar', False):
+            peso.at[i] = valor
+            origen_peso.at[i] = 'Carrito ' + ref.get('fuentes', {}).get('peso', '')
+            fecha_peso.at[i] = ref.get('fecha_peso') or 'Sin fecha informada'
+        else:
+            origen_peso.at[i] = 'Pendiente de revisión' if ref.get('revisar', False) else 'Sin dato'
+    final['Peso bulto utilizado (kg)'] = peso
+    final['Origen peso'] = origen_peso
+    final['Fecha peso'] = fecha_peso
+    columnas_medidas = []
+    for tipo, cantidad in [('físico', 'Stock físico (eq)'), ('tránsito', 'Tránsito (eq)')]:
+        bc, kc = f'Bultos {tipo}', f'Kilos {tipo}'
+        final[bc] = (final[cantidad] / factor_bulto).where(final[cantidad].ne(0), 0.0)
+        final[kc] = (final[bc] * peso).where(final[cantidad].ne(0), 0.0)
+        columnas_medidas.extend([bc, kc])
+    for unidad in ['Bultos', 'Kilos']:
+        final[f'{unidad} total'] = final[f'{unidad} físico'] + final[f'{unidad} tránsito']
+    columnas_medidas += ['Bultos total', 'Kilos total']
+    incompletas = final[columnas_medidas].isna().any(axis=1)
+    resumen_existencias = pd.DataFrame([
+        {'Concepto': etiqueta,
+         'Bultos': final[f'Bultos {tipo}'].sum(),
+         'Kilos': final[f'Kilos {tipo}'].sum(),
+         'Productos sin equivalencia': int(final[f'Bultos {tipo}'].isna().sum()),
+         'Productos sin kilos': int(final[f'Kilos {tipo}'].isna().sum())}
+        for tipo, etiqueta in [('físico', 'Stock físico'), ('tránsito', 'En tránsito'), ('total', 'Total físico + tránsito')]
+    ])
+    resumen_existencias['Estado'] = np.where(resumen_existencias['Productos sin equivalencia'].gt(0) | resumen_existencias['Productos sin kilos'].gt(0), 'Subtotal conocido', 'Completo')
+    # Totales conocidos: incluir por separado cantidades conocidas aun cuando otra parte falte.
+    for unidad in ['Bultos', 'Kilos']:
+        resumen_existencias.loc[2, unidad] = resumen_existencias.loc[0, unidad] + resumen_existencias.loc[1, unidad]
+    pendientes_medidas = final.loc[incompletas, ['Producto Base', 'Stock físico (eq)', 'Tránsito (eq)', 'Peso bulto utilizado (kg)', 'Origen peso']].copy()
+    pendientes_medidas['Motivo'] = np.where(factor_bulto.loc[incompletas].isna(), 'Falta equivalencia de bulto', 'Falta peso de bulto confirmado: revisar Maestro o Carrito')
 
     final["Compra Mínima"] = pd.to_numeric(final["Compra Mínima"], errors="coerce").fillna(1)
     final["Código Compra Normalizado"] = final["Código Compra"].apply(normalizar_codigo_compra)
@@ -538,6 +602,7 @@ def procesar_costo_stock(stock_file, maestro_file, output_file, carrito_file=DEF
         "Código Compra",
         "Producto Compra",
         "Productos agrupados", "Origen precio", "Fecha precio", "Estado catálogo", "Cubicaje de referencia",
+        "Stock físico (eq)", "Tránsito (eq)", *columnas_medidas, "Peso bulto utilizado (kg)", "Origen peso", "Fecha peso",
     ]].copy().rename(columns={
         "Producto Base": "Producto"
     }).sort_values("Valor Stock Actual", ascending=False)
@@ -571,7 +636,11 @@ def procesar_costo_stock(stock_file, maestro_file, output_file, carrito_file=DEF
     explicacion = pd.DataFrame({
         "Explicación": [
             "INFORME COSTO STOCK",
-            "Este informe valoriza el stock actual sin requerir archivos de ventas.",
+            "Este informe toma únicamente el stock físico y el tránsito del archivo de stock. No incluye el pedido sugerido.",
+            "Bultos = unidades equivalentes / presentaciones base por bulto. Kilos = bultos × peso del bulto. Se usa el Maestro y, si falta, la referencia del Carrito o su historial sin cambios de presentación pendientes. Ver Origen peso y Fecha peso.",
+            "Si hay datos pendientes, los totales son subtotales conocidos: revisar Datos pendientes.",
+            "Se conservan negativos y fracciones en los cálculos; los bultos se muestran sin decimales.",
+            "La columna Stock y su valorización histórica incluyen físico + tránsito; ver las columnas separadas del detalle.",
             "Usa el archivo de stock, el maestro de productos y el archivo de carrito/precios.",
             "Precio pack se toma del carrito/precios por código de compra.",
             "Precios ausentes o no positivos quedan vacíos; los totales suman solo importes conocidos. Revisar Sin precio.",
@@ -584,6 +653,8 @@ def procesar_costo_stock(stock_file, maestro_file, output_file, carrito_file=DEF
     usadas = final[final['Producto Base'].isin(bases_con_existencias)]
     usa_historicos = bool(usadas['Origen precio'].eq('Histórico').any())
     with pd.ExcelWriter(output_file, engine="openpyxl") as writer:
+        resumen_existencias.to_excel(writer, index=False, sheet_name="Stock y tránsito")
+        pendientes_medidas.to_excel(writer, index=False, sheet_name="Datos pendientes")
         resumen.to_excel(writer, index=False, sheet_name="Resumen")
         sin_precio.to_excel(writer, index=False, sheet_name="Sin precio")
         pd.DataFrame(detalle_referencias(carrito_file, usadas['Código Compra'])).to_excel(writer, index=False, sheet_name="Referencias catálogo")
@@ -596,6 +667,8 @@ def procesar_costo_stock(stock_file, maestro_file, output_file, carrito_file=DEF
 
     return {
         "detalle": detalle,
+        "resumen_existencias": resumen_existencias,
+        "pendientes_medidas": pendientes_medidas,
         "usa_costos_historicos": usa_historicos,
         "sin_precio": sin_precio,
         "stock_valorizacion_incompleta": stock_incompleto,

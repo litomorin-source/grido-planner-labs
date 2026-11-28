@@ -1,4 +1,4 @@
-# GridoPlanner Labs 3.0.4
+# GridoPlanner Labs 3.0.5
 
 Planificación semanal, costos de reposición y stock/cámara.
 
@@ -87,3 +87,11 @@ Pruebas adicionales: `GRIDO_DATOS_PRUEBA=/carpeta PYTHONPATH=. python tests/comp
 ## Corrección 3.0.4
 
 Se sustituye el panel de administración de 3.0.3 por sugerencias del análisis y consulta de estados. Se retira la revisión inicial obligatoria. No modifica las decisiones guardadas, las fórmulas ni los datos de la cámara. Los cambios de 3.0.3 permanecen salvo la interfaz y el requisito de reclasificar omisiones.
+
+## Stock físico y tránsito (3.0.5)
+
+Stock y cámara → GENERAR INFORME COSTO STOCK muestra una tabla y agrega al Excel la hoja Stock y tránsito: stock físico, tránsito registrado y suma de ambos, en bultos y kilos. No incluye el pedido sugerido. No requiere Mix ni bajas.
+El detalle por producto incluye las mismas columnas. Se reutilizan las conversiones del Maestro; no se cambia el cálculo del pedido ni la capacidad de cámara.
+Peso: se prioriza Peso Compra (kg) del Maestro; si falta se usa la referencia del Carrito, actual o histórica, siempre que no esté pendiente una revisión de presentación. Se informa el peso utilizado, origen y fecha. Son kilos calculados según referencias, no un pesaje físico.
+Si falta equivalencia o peso, aparece Datos pendientes y Subtotal conocido. Una conversión de unidades no confirmada impide generar el informe con un mensaje para completarla. Los negativos se conservan y las sumas usan la precisión completa; se muestran bultos sin decimales y kilos con dos.
+El alcance es el mismo del informe de stock anterior: respeta configuración y exclusiones generales. El valor monetario existente conserva físico + tránsito y no recalcula el historial.

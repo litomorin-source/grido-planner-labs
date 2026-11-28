@@ -1,1 +1,1 @@
-APP_VERSION = "Labs 3.0.4"
+APP_VERSION = "Labs 3.0.5"
