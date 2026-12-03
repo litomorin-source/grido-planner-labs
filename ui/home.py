@@ -1885,10 +1885,8 @@ def render_generar_pedido(github, pagina="Pedido"):
                 _control_omitir_faltantes(github, st.session_state.get("omision_candidatos"), maestro_path)
 
         with tab_pallets:
-            st.subheader("Optimizador de pallets")
-            st.info("El módulo de bases completas y pedido à la carta se desarrollará en una versión siguiente. El pedido original sigue funcionando sin cambios.")
-            if st.session_state.get("pedido_descargas_labs"):
-                st.caption("Ya hay un pedido generado disponible. Lo usaremos como punto de partida para optimizar los pallets.")
+            from ui.pallets import render_pallets
+            render_pallets(github, maestro_path, st.session_state.get('pedido_descargas_labs'), omisiones_vigentes)
 
 
 def render_historial_maestro(github):

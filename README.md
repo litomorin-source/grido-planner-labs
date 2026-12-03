@@ -1,4 +1,4 @@
-# GridoPlanner Labs 3.0.5
+# GridoPlanner Labs 3.0.6
 
 Planificación semanal, costos de reposición y stock/cámara.
 
@@ -95,3 +95,40 @@ El detalle por producto incluye las mismas columnas. Se reutilizan las conversio
 Peso: se prioriza Peso Compra (kg) del Maestro; si falta se usa la referencia del Carrito, actual o histórica, siempre que no esté pendiente una revisión de presentación. Se informa el peso utilizado, origen y fecha. Son kilos calculados según referencias, no un pesaje físico.
 Si falta equivalencia o peso, aparece Datos pendientes y Subtotal conocido. Una conversión de unidades no confirmada impide generar el informe con un mensaje para completarla. Los negativos se conservan y las sumas usan la precisión completa; se muestran bultos sin decimales y kilos con dos.
 El alcance es el mismo del informe de stock anterior: respeta configuración y exclusiones generales. El valor monetario existente conserva físico + tránsito y no recalcula el historial.
+
+
+## Pallets: primera prueba (3.0.6)
+
+Generar el pedido y abrir Pallets. Cargar carrito à la carte y plantilla por bases.
+La búsqueda compara las modalidades en conjunto sin alterar el pedido original.
+Las propuestas se descargan para revisar: no son archivos de importación al proveedor.
+
+- Bases completas por familia y por pallet, mezclando productos de esa familia. Ocupación 90–100%.
+- À la carte busca 100%. Menos de 99,9% se marca por completar; no se considera terminado.
+- Chocolate Dubai: 3 bultos por modalidad en TODO el pedido, no 3 por pallet.
+- La lista de topes es editable y se guarda en la hoja Límites Pallets del Maestro, con control de conflictos.
+  Vacío significa sin tope especial y cero significa no comprar por esa modalidad.
+- Máximo inicial de pallets: 2; editable hasta 3.
+- Cobertura inicial mínima al postergar: 1 semana al recibir. Máxima para agregar:
+  semanas objetivo del Maestro + 1. Ambas editables. No se agrega a productos sin ventas.
+  La cantidad original puede superar el máximo por redondeo: se conserva como alternativa, sin agregar más.
+- Stock ya incluye tránsito. Se descuenta una sola vez el tiempo de reposición.
+- Topes de producto pueden impedir cumplir el piso de cobertura; se muestra lo no comprado.
+- No incorpora automáticamente disponibilidad, mínimos ni múltiplos del carrito.
+- Costos de ambas modalidades: precios à la carte, solo referencia. Flete inicial 0:
+  ingresar el importe real si se quiere incluirlo en la comparación económica.
+- Se penaliza postergar por precio × (2 + 4 / (1 + cobertura actual)), agregar por precio,
+  y cada pallet por su flete. A igual penalización se busca mayor ocupación.
+  Es una política inicial para probar; no un cálculo de pérdidas reales.
+- Búsqueda matemática con SciPy, sin IA ni servicios externos. Hasta 12 segundos por etapa
+  y escenario, con tolerancia relativa 0,1%. Si vence el tiempo se muestra una solución válida
+  y se avisa que no hay garantía de la mejor combinación.
+- La plantilla reconocida usa FRAN 1, familias S3:S12 y cantidades Y3:Y12; productos A/K/L
+  de filas 3–132. Las fórmulas de cubicaje se resuelven contra MATERIALES.
+  Si el proveedor cambia el formato, revisar el lector; no se usan las reglas antiguas ocultas.
+- Productos discontinuados/excluidos y omisiones vigentes quedan fuera.
+  Códigos solicitados ausentes del carrito à la carte se avisan para revisión.
+
+Pruebas: unittest discover -s tests.
+La prueba de pantalla de pallets usa PALLETS_DATOS_PRUEBA con los archivos privados de ejemplo;
+no se distribuyen esos datos en la actualización.
