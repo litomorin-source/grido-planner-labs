@@ -1,9 +1,10 @@
 """Asistente para completar datos del Maestro desde Stock y cámara."""
 import hashlib
+import re
 import pandas as pd
 import streamlit as st
 import motor
-from core.alta_productos import (TIPOS, catalogo_carrito, pendientes_stock,
+from core.alta_productos import (catalogo_carrito, pendientes_stock,
                                 ordenar_candidatos, preparar_producto, guardar_producto, positivo)
 
 
@@ -56,64 +57,102 @@ def render_completar_productos(github, stock_path, maestro_path, carrito_path, a
         minima_actual = int(pendiente['minima']) if positivo(pendiente['minima']) else 0
         # Cambiar de artículo exige volver a revisar sus datos particulares.
         campos = prefijo + '_' + str(seleccion)
-        tipo_actual = pendiente['tipo'] if pendiente['tipo'] in TIPOS else None
-        tipo = st.selectbox('Tipo de producto', TIPOS,
-                            index=TIPOS.index(tipo_actual) if tipo_actual else None,
-                            placeholder='Elegí el tipo', key=campos+'_tipo')
-        minima = st.number_input('Presentaciones base por bulto de compra', min_value=0,
-                                 value=minima_actual, step=1, key=campos+'_minima',
-                                 help='Ejemplo: 10 cajas x10 en un pack de compra = 10 presentaciones base. Para un sabor vendido por caja: 1. Revisá el valor al cambiar de código.')
+        st.markdown('#### 1. ¿Cómo se vende este producto?')
+        formas = ['Se vende entero', 'Se vende completo y también por unidades sueltas',
+                  'Es un sabor de helado a granel']
+        tipo_actual = pendiente['tipo']
+        inicial = (2 if tipo_actual == 'Sabor 7,800 kg' else
+                   1 if tipo_actual in ['Fraccionable', 'Palito especial', 'Palito'] else
+                   0 if tipo_actual == 'Producto cerrado' else None)
+        forma = st.selectbox('¿Cómo se vende este producto?', formas,
+                             index=inicial, placeholder='Elegí una opción', key=campos+'_forma')
+        st.caption('Entero: pizza, Crocantino o pote de frambuesas. Completo y suelto: palitos o bombones. Granel: sabores de helado.')
+        if forma is None:
+            return
+        granel = forma == formas[2]
+        fraccionado = forma == formas[1]
+        # Los tipos internos existentes se conservan cuando pertenecen al mismo caso.
+        tipo = ('Sabor 7,800 kg' if granel else
+                tipo_actual if fraccionado and tipo_actual in ['Fraccionable', 'Palito especial', 'Palito'] else
+                'Fraccionable' if fraccionado else 'Producto cerrado')
+        campos += '_' + str(formas.index(forma))
+        st.markdown('#### 2. ¿Cómo viene la compra?')
+        minima = st.number_input('¿Cuántas cajas vienen en un bulto/pack de compra?' if granel else
+                                 '¿Cuántos envases vienen en un bulto/pack de compra?',
+                                 min_value=0, value=minima_actual, step=1, key=campos+'_minima')
         unidades_actuales = pendiente.get('unidades_base')
-        unidades_base = st.number_input('Unidades por presentación base', min_value=0,
-            value=int(unidades_actuales) if positivo(unidades_actuales) else 0, step=1,
-            key=campos+'_unidades_base',
-            help='Crocante: base = caja de 8; alfajor: caja de 6; palitos: caja de 10. Si la base es un pote, tacho o envase individual: 1. Revisá la descripción del Carrito y confirmá el contenido.')
-        if minima and unidades_base:
-            st.caption(f'1 bulto = {minima} presentaciones base × {unidades_base} unidades = {minima * unidades_base} unidades.')
-        peso = st.number_input('Peso neto del bulto de compra (kg)', min_value=0.0,
-                               value=float(articulo['peso']) if positivo(articulo['peso']) else 0.0,
-                               step=0.01, format='%.3f', key=campos+'_peso',
-                               help='Se propone el Peso del Carrito. Confirmá que corresponda al bulto completo, no a una unidad suelta.')
+        unidades_base = 1
+        if fraccionado:
+            unidades_base = st.number_input('¿Cuántas unidades contiene cada envase?', min_value=0,
+                value=int(unidades_actuales) if positivo(unidades_actuales) else 0,
+                step=1, key=campos+'_unidades_base')
+        peso_carrito = float(articulo['peso']) if positivo(articulo['peso']) else 0.0
+        st.caption(f'Peso total del bulto/pack informado en el Carrito: {peso_carrito:g} kg.' if peso_carrito else
+                   'El Carrito no informa un peso válido. Completalo antes de guardar.')
+        if granel:
+            peso_caja = st.number_input('¿Cuántos kilos contiene cada caja?', min_value=0.0,
+                value=peso_carrito / minima_actual if minima_actual else peso_carrito,
+                step=0.01, format='%.3f', key=campos+'_peso_caja')
+            peso = peso_caja * minima
+        else:
+            peso = st.number_input('Peso total del bulto/pack de compra (kg)', min_value=0.0,
+                value=peso_carrito, step=0.01, format='%.3f', key=campos+'_peso')
+        st.markdown('#### 3. ¿Cómo aparece en SmartFran?')
+        unidad = 'cajas de helado' if granel else 'unidades sueltas' if fraccionado else 'envases individuales'
+        st.caption(f'Para cada nombre, indicá cuántas {unidad} representa una cantidad de 1. Las equivalencias guardadas aparecen completas.')
         aliases = motor.load_aliases(maestro_path)
-        conocidos = set(aliases['Alias Normalizado'])
+        asociados = aliases[aliases['Producto Base'].eq(elegido)]
+        # Incluir los nombres de Ventas y los que no aparecen en este stock.
+        nombres_por_clave = {motor.normalize(n): n for n in asociados['Alias Detectado']}
+        nombres_por_clave.update({motor.normalize(n): n for n in pendiente['nombres']})
+        nombres = sorted(nombres_por_clave.values())
         presentaciones = {}
-        for i, nombre in enumerate(pendiente['nombres']):
-            existente = aliases[aliases['Alias Normalizado'].eq(motor.normalize(nombre))]
-            tipo_alias = motor.normalize(existente.iloc[0]['Tipo Presentación']) if not existente.empty else ''
-            opciones = ['Presentación base', 'Unidad', 'Caja/pack']
-            inicial = 1 if 'unidad' in tipo_alias else 2 if ('caja' in tipo_alias or 'pack' in tipo_alias) else 0 if tipo_alias else None
-            st.markdown(f'**Nombre en Stock:** {nombre}')
-            pres = st.selectbox('Cómo está expresada la cantidad del stock',
-                                opciones, index=inicial,
-                                key=campos+f'_pres_{i}', placeholder='Confirmá la presentación',
-                                help='Elegí Unidad para unidades sueltas, Caja/pack para una caja con contenido explícito, o Presentación base si la cantidad ya está expresada en la base confirmada arriba.')
-            pack = None
-            if pres == 'Caja/pack':
-                pack = st.number_input('Unidades contenidas en esta caja', min_value=1,
-                                       value=int(existente.iloc[0]['Pack Detectado']) if not existente.empty and positivo(existente.iloc[0]['Pack Detectado']) else 1, step=1, key=campos+f'_pack_{i}')
-            if pres:
-                presentaciones[nombre] = (pres, pack)
+        resumen_aliases = []
+        for i, nombre in enumerate(nombres):
+            existente = asociados[asociados['Alias Normalizado'].eq(motor.normalize(nombre))]
+            contenido = 0
+            if not existente.empty:
+                fila = existente.iloc[0]
+                tipo_alias = motor.normalize(fila['Tipo Presentación'])
+                if 'unidad' in tipo_alias:
+                    contenido = 1
+                elif 'caja' in tipo_alias or 'pack' in tipo_alias:
+                    contenido = float(fila['Pack Detectado']) if positivo(fila['Pack Detectado']) else 0
+                elif tipo_alias in ['presentacion base', 'producto cerrado', 'sabor 7 800 kg']:
+                    contenido = float(unidades_actuales) if positivo(unidades_actuales) else 0
+            st.markdown(f'**{nombre}**')
+            if not contenido:
+                sugerencia = re.search(r'\bx\s*(\d+)\b', nombre, re.IGNORECASE)
+                if sugerencia:
+                    st.caption(f'El nombre sugiere {sugerencia.group(1)} unidades. Revisalo y completá la cantidad para confirmarlo.')
+            cantidad = st.number_input(f'Una cantidad de 1 representa… ({unidad})', min_value=0,
+                value=int(contenido) if contenido == int(contenido) else 0, step=1,
+                key=campos+f'_contenido_{i}', help='Ejemplo: palito individual = 1; pack x10 = 10; pack x20 = 20.')
+            presentaciones[nombre] = ('Unidad', None) if cantidad == 1 else ('Caja/pack', cantidad)
+            resumen_aliases.append({'Nombre en SmartFran': nombre,
+                                    'Una cantidad de 1 representa': f'{cantidad} {unidad}'})
         # Construir siempre la vista previa desde los campos visibles; evita guardar
         # una propuesta vieja después de modificar el producto o su equivalencia.
         try:
             candidato, vista = preparar_producto(maestro_bytes, carrito_path, elegido,
                                                 articulo['codigo'], minima, tipo, peso,
-                                                pendiente['nombres'], presentaciones, pendiente['grupo'], unidades_base=unidades_base)
+                                                nombres, presentaciones, pendiente['grupo'], unidades_base=unidades_base)
         except ValueError as exc:
             st.info(str(exc))
             return
-        st.markdown('#### Revisar antes de guardar')
-        etiquetas_campos = {'codigo compra': 'Código de compra', 'producto compra': 'Descripción de compra',
-                           'compra minima': 'Presentaciones por bulto', 'tipo producto': 'Tipo de producto',
-                           'peso compra kg': 'Peso del bulto (kg)',
-                           'unidades por presentacion base': 'Unidades por presentación base'}
-        cambios = pd.DataFrame([{'Dato': label,
-                                 'Actual': str(vista['antes'].get(campo) or '—'),
-                                 'Propuesto': str(vista['despues'][campo])}
-                                for campo, label in etiquetas_campos.items()])
-        st.dataframe(cambios, hide_index=True, use_container_width=True)
-        st.dataframe(pd.DataFrame(vista['conversiones']), hide_index=True, use_container_width=True)
-        st.caption('El guardado agrega o actualiza esta ficha y los nombres nuevos del stock. Conserva las demás hojas, omisiones e historial. Luego se deben regenerar los informes.')
+        st.markdown('#### 4. Revisar antes de guardar')
+        total = minima * unidades_base
+        st.write(f"**Artículo de compra:** {articulo['codigo']} · {articulo['descripcion']}")
+        st.write(f'**Cómo se vende:** {forma}.')
+        if granel:
+            st.write(f'**Comprás:** 1 bulto/pack = {minima} cajas de {peso_caja:g} kg; {peso:g} kg en total.')
+        elif fraccionado:
+            st.write(f'**Comprás:** 1 bulto/pack = {minima} envases de {unidades_base} unidades = {total} unidades sueltas.')
+        else:
+            st.write(f'**Comprás:** 1 bulto/pack = {minima} envases individuales; {peso:g} kg en total.')
+        st.dataframe(pd.DataFrame(resumen_aliases), hide_index=True, use_container_width=True)
+        st.info(f'Equivalencia: {total} {unidad} = 1 bulto. Por ejemplo, {total / 2:g} {unidad} = 0,5 bultos.')
+        st.caption('Se guarda en el Maestro y se reutiliza en los próximos informes. Revisá las cantidades antes de guardar. Después, regenerá Stock, Pedido y Costos.')
         pin = st.text_input('PIN de administrador para guardar', type='password', key=campos+'_pin')
         if st.button('Guardar producto en el Maestro', type='primary', key=campos+'_guardar',
                      disabled=pin != admin_pin):

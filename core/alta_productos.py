@@ -121,7 +121,7 @@ def preparar_producto(maestro_bytes, carrito_path, base, codigo, minima, tipo, p
     if not base or base in {'nan', 'none'}:
         raise ValueError('Falta el nombre del producto base.')
     if not positivo(minima) or float(minima) != int(float(minima)):
-        raise ValueError('La equivalencia de compra debe ser un entero mayor que cero.')
+        raise ValueError('Completá cuántos envases o cajas vienen por bulto/pack: debe ser un entero mayor que cero.')
     if tipo not in TIPOS or not positivo(peso):
         raise ValueError('Elegí el tipo de producto e informá el peso del bulto en kg.')
     matches = [r for r in catalogo_carrito(carrito_path) if r['codigo'] == codigo]
@@ -136,7 +136,7 @@ def preparar_producto(maestro_bytes, carrito_path, base, codigo, minima, tipo, p
     if unidades_base is None and base in existentes_productos.index:
         unidades_base = existentes_productos.loc[base, 'Unidades por presentación base']
     if not positivo(unidades_base) or float(unidades_base) != int(float(unidades_base)):
-        raise ValueError('Confirmá las unidades por presentación base (entero mayor que cero).')
+        raise ValueError('Completá cuántas unidades contiene cada envase: debe ser un entero mayor que cero.')
     wb = load_workbook(BytesIO(maestro_bytes))
     ws = wb['Productos']
     cols = _cabeceras(ws)
@@ -179,6 +179,9 @@ def preparar_producto(maestro_bytes, carrito_path, base, codigo, minima, tipo, p
     nombre_col = next(ac[c] for c in ['alias detectado', 'alias', 'nombre original'] if c in ac)
     presentaciones = presentaciones or {}
     conversiones = []
+    for nombre, (presentacion, pack) in presentaciones.items():
+        if presentacion == 'Caja/pack' and (not positivo(pack) or float(pack) != int(float(pack))):
+            raise ValueError(f'{nombre}: indicá cuántas unidades o cajas representa una cantidad de 1 (entero mayor que cero).')
     for nombre in sorted(set(nombres)):
         existentes = [i for i in range(2, alias.max_row + 1)
                       if motor.normalize(alias.cell(i, nombre_col).value or '') == motor.normalize(nombre)]

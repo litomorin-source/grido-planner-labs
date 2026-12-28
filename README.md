@@ -1,6 +1,51 @@
-# GridoPlanner Labs 3.0.6
+# GridoPlanner Labs 3.0.7
 
 Planificación semanal, costos de reposición y stock/cámara.
+
+## Actualización 3.0.7 sobre 3.0.6
+
+Cambios limitados a Completar productos del stock y sus validaciones. El cálculo del pedido,
+los pallets, las reglas comerciales y la capacidad de cámara no se modifican.
+
+### Instalación
+
+1. Hacé una copia de seguridad de tu repositorio y del Maestro actual.
+2. Extraé completamente el ZIP. Dentro de `repositorio` están los archivos para actualizar.
+3. Subí su contenido a la raíz del repositorio, conservando las carpetas `ui`, `core` y `tests`.
+   `productos.py` va dentro de `ui`; `alta_productos.py` y `version.py` van dentro de `core`.
+   No muevas esos archivos a la raíz. No subas la carpeta `repositorio` como una carpeta nueva.
+4. Confirmá los cambios en GitHub. Al recargar la aplicación debe decir **Labs 3.0.7**.
+5. No hay que borrar archivos ni reemplazar `data/`. Este ZIP no incluye datos, carritos,
+   maestros, credenciales ni configuraciones privadas.
+
+### Qué probar
+
+En Planificación → Stock y cámara → Completar productos del stock, elegí un pendiente.
+Para revisar uno ya asociado, marcá “Revisar equivalencias de un producto existente”.
+
+- **Se vende entero:** envases por bulto/pack y peso. Cada envase cuenta como una unidad.
+- **Se vende completo y también por unidades sueltas:** envases por bulto/pack,
+  unidades por envase y peso. Por ejemplo, 6 cajas de 10 = 60 unidades por bulto.
+- **Es un sabor de helado a granel:** cajas por bulto/pack y kilos por caja.
+- Para cada nombre de SmartFran, indicá cuántos envases individuales, unidades sueltas
+  o cajas de helado representa una cantidad de 1. Las equivalencias conocidas aparecen
+  precargadas, incluso si ese nombre no está en el stock actual. Las desconocidas quedan
+  en cero hasta que las completes; si el nombre dice x10 o x20 se muestra una sugerencia,
+  que no se guarda automáticamente.
+- Revisá el resumen, ingresá el PIN y guardá. Después regenerá Stock, Pedido y Costos.
+  Volvé a abrir el producto y verificá que las cantidades se conservaron.
+
+Frambuesas: 24 envases por bulto, 2,88 kg; cada cantidad de stock representa 1 envase.
+Palitos: cada nombre puede representar 1, 10 o 20 unidades, según su presentación real.
+Granel: una caja de 7,8 kg puede equivaler a un bulto; confirmá tu presentación de compra.
+
+Se reutilizan Productos y Aliases del Maestro, sin una segunda tabla de equivalencias.
+El editor sigue partiendo de productos presentes en el archivo de stock: el alta directamente
+ desde el Carrito no forma parte de esta actualización.
+
+Prueba sintética del nuevo editor, sin GitHub ni datos privados:
+`python -m unittest discover -s tests -p test_editor_307.py -v`
+
 
 ## Ejecutar
 

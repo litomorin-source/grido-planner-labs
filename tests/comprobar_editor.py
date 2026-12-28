@@ -15,7 +15,7 @@ app.checkbox(key='revisar_equivalencias_300').set_value(True).run();assert not a
 next(s for s in app.selectbox if s.label=='Producto a completar').set_value('bombon crocante').run()
 a=next(s for s in app.selectbox if s.label=='Artículo del Carrito');a.select_index(0).run();assert not app.exception,[e.message for e in app.exception]
 print('FIELDS',[(n.label,n.value) for n in app.number_input])
-assert next(n for n in app.number_input if n.label=='Unidades por presentación base').value==8
+assert next(n for n in app.number_input if n.label=='¿Cuántas unidades contiene cada envase?').value==8
 next(t for t in app.text_input if t.label=='PIN de administrador para guardar').set_value(ADMIN_PIN).run()
 next(b for b in app.button if b.label=='Guardar producto en el Maestro').click().run();assert not app.exception,[e.message for e in app.exception]
 assert app.session_state['_archivos_prueba']['data/Maestro_Productos_Grido.xlsx']
